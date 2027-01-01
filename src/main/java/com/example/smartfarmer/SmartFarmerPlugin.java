@@ -216,16 +216,21 @@ public final class SmartFarmerPlugin extends JavaPlugin {
         private final Villager villager;
         private Block target;
         private int runningTicks;
+        private long nextSearchTick;
         private boolean pathStarted;
 
         HoeGoal(SmartFarmerPlugin plugin, Villager villager) { this.plugin = plugin; this.villager = villager; }
 
         @Override public boolean shouldActivate() {
+            if (villager.getWorld().getFullTime() < nextSearchTick) return false;
             if (!plugin.eligibleIdentity(villager) || plugin.composterJobSite(villager) == null || villager.isSleeping() || villager.hasActiveItem() || !isWorkTime()) return false;
             // Avoid hijacking an active trade or a villager currently carrying out an interaction.
             if (villager.getTrader() != null) return false;
             List<Block> choices = plugin.candidates(villager);
-            if (choices.isEmpty()) return false;
+            if (choices.isEmpty()) {
+                nextSearchTick = villager.getWorld().getFullTime() + 20L;
+                return false;
+            }
             target = choices.get(0);
             return true;
         }
@@ -277,6 +282,8 @@ public final class SmartFarmerPlugin extends JavaPlugin {
             if (pathStarted) villager.getPathfinder().stopPathfinding();
             target = null;
             pathStarted = false;
+            // Avoid rescanning thousands of blocks every tick when no target is reachable.
+            nextSearchTick = villager.getWorld().getFullTime() + 20L;
         }
         @Override public @NotNull GoalKey<Villager> getKey() { return KEY; }
         // Only claim MOVE. Looking at the soil does not need exclusive ownership

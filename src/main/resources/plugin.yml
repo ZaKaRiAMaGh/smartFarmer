@@ -1,0 +1,15 @@
+name: SmartFarmer
+version: 1.0.1
+main: com.example.smartfarmer.SmartFarmerPlugin
+api-version: '26.4'
+author: OpenAI
+description: Adds a conservative water-ring hoeing goal to adult farmer villagers.
+commands:
+  farmer:
+    description: SmartFarmer diagnostics
+    usage: /farmer debug
+    permission: smartfarmer.debug
+permissions:
+  smartfarmer.debug:
+    description: Allows viewing SmartFarmer diagnostics
+    default: op

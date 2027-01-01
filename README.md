@@ -44,7 +44,7 @@ The release jar is written to `target/SmartFarmer-1.0.1.jar`. Maven resolves the
 - `register(Villager)` — checks eligibility and registers the custom goal only once, using its unique `GoalKey`.
 - `eligibleIdentity(Villager)` — enforces adult + farmer.
 - `composterJobSite(Villager)` — reads the villager's real `MemoryKey.JOB_SITE`; it accepts only a same-world block whose material is `COMPOSTER`. A random nearby composter is not enough.
-- `candidates(Villager)` — scans the horizontal area around the villager, finds valid soil one block below its feet, and sorts targets by distance.
+- `candidates(Villager)` — scans the horizontal area around the villager, finds valid soil within a circular 12-block horizontal radius and from 3 blocks below to 2 blocks above its feet, skips unloaded chunks, and sorts targets by distance.
 - `isValidHoeTarget(Block)` — enforces dirt/grass, passable block above, and water in every one of the 24 surrounding same-Y positions in the 5×5 square.
 - `diagnose(Villager)` — returns a human-readable reason why the villager is blocked or the nearest valid target.
 - `onCommand(...)` — implements `/farmer debug`, choosing the nearest villager to the player and printing diagnostics.
@@ -74,6 +74,9 @@ Declares the Paper Maven repository, Paper API 26.4.1 as a `provided` dependency
 
 ## 1.0.1 diagnostic and search changes
 
-- Searches multiple Y levels around the villager instead of only `villagerY - 1`.
+- Searches a circular 12-block horizontal radius and multiple Y levels around the villager instead of only `villagerY - 1`; unloaded chunks are skipped.
+- Pathfinds to the air block above the target soil (the villager's standing position), not into the soil block itself.
+- Claims only the `MOVE` goal control so vanilla look goals are not unnecessarily blocked.
+- Throttles failed target searches to once per 20 ticks per villager to reduce repeated block scans.
 - `/farmer debug` reports the nearest dirt/grass candidate, whether it has air above, and how many of the 24 same-level ring cells are water. It lists missing ring offsets.
 - `/farmer debug` also reports the `mobGriefing` gamerule and occupied villager inventory slots to help diagnose vanilla bread pickup. SmartFarmer does not alter item pickup.

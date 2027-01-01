@@ -64,20 +64,37 @@ public final class SmartFarmerPlugin extends JavaPlugin {
         return block.getType() == Material.COMPOSTER ? block : null;
     }
 
-    /** Returns valid soil blocks near the villager, checking several ground heights. */
+    /** Returns valid soil blocks in a 12-block horizontal radius, checking several ground heights. */
     List<Block> candidates(Villager villager) {
         Location here = villager.getLocation();
-        int r = (int) Math.ceil(SEARCH_RADIUS);
-        int baseY = here.getBlockY();
-        return java.util.stream.IntStream.rangeClosed(-r, r).boxed()
-                .flatMap(dx -> java.util.stream.IntStream.rangeClosed(-r, r).boxed()
-                        .flatMap(dz -> java.util.stream.IntStream.rangeClosed(-3, 2)
-                                .mapToObj(dy -> villager.getWorld().getBlockAt(
-                                        here.getBlockX() + dx, baseY + dy, here.getBlockZ() + dz))))
-                .filter(b -> b.getChunk().isLoaded())
-                .filter(this::isValidHoeTarget)
-                .sorted(java.util.Comparator.comparingDouble(b -> b.getLocation().add(0.5, 1.0, 0.5).distanceSquared(here)))
-                .toList();
+        int centerX = here.getBlockX();
+        int centerY = here.getBlockY();
+        int centerZ = here.getBlockZ();
+        int radius = (int) Math.ceil(SEARCH_RADIUS);
+        double radiusSquared = SEARCH_RADIUS * SEARCH_RADIUS;
+        List<Block> result = new java.util.ArrayList<>();
+
+        // Check chunk availability before looking up blocks, and reject square-corner
+        // positions outside the intended circular horizontal search radius.
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                if ((double) dx * dx + (double) dz * dz > radiusSquared) continue;
+                int x = centerX + dx;
+                int z = centerZ + dz;
+                if (!villager.getWorld().isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int dy = -3; dy <= 2; dy++) {
+                    Block candidate = villager.getWorld().getBlockAt(x, centerY + dy, z);
+                    Material type = candidate.getType();
+                    if ((type == Material.DIRT || type == Material.GRASS_BLOCK)
+                            && isValidHoeTarget(candidate)) {
+                        result.add(candidate);
+                    }
+                }
+            }
+        }
+        result.sort(java.util.Comparator.comparingDouble(
+                b -> b.getLocation().add(0.5, 1.0, 0.5).distanceSquared(here)));
+        return result;
     }
 
     /** Counts water blocks in the required 24-cell ring around a soil candidate. */
@@ -199,16 +216,21 @@ public final class SmartFarmerPlugin extends JavaPlugin {
         private final Villager villager;
         private Block target;
         private int runningTicks;
+        private long nextSearchTick;
         private boolean pathStarted;
 
         HoeGoal(SmartFarmerPlugin plugin, Villager villager) { this.plugin = plugin; this.villager = villager; }
 
         @Override public boolean shouldActivate() {
+            if (villager.getWorld().getFullTime() < nextSearchTick) return false;
             if (!plugin.eligibleIdentity(villager) || plugin.composterJobSite(villager) == null || villager.isSleeping() || villager.hasActiveItem() || !isWorkTime()) return false;
             // Avoid hijacking an active trade or a villager currently carrying out an interaction.
             if (villager.getTrader() != null) return false;
             List<Block> choices = plugin.candidates(villager);
-            if (choices.isEmpty()) return false;
+            if (choices.isEmpty()) {
+                nextSearchTick = villager.getWorld().getFullTime() + 20L;
+                return false;
+            }
             target = choices.get(0);
             return true;
         }
@@ -217,7 +239,9 @@ public final class SmartFarmerPlugin extends JavaPlugin {
             runningTicks = 0;
             pathStarted = false;
             if (target == null || !plugin.isValidHoeTarget(target)) return;
-            Location stand = target.getLocation().add(0.5, 0, 0.5);
+            // Pathfind to the air block directly ABOVE the soil. The soil block itself
+            // is not a valid place for the villager's feet and caused failed approaches.
+            Location stand = target.getRelative(0, 1, 0).getLocation().add(0.5, 0, 0.5);
             // The only pathfinding request for this run. The goal never spams moveTo().
             pathStarted = villager.getPathfinder().moveTo(stand, SPEED);
         }
@@ -226,7 +250,8 @@ public final class SmartFarmerPlugin extends JavaPlugin {
             runningTicks++;
             if (target == null || !target.getChunk().isLoaded() || !plugin.isValidHoeTarget(target)) return;
             villager.lookAt(target.getLocation().add(0.5, 0.5, 0.5));
-            if (villager.getLocation().distanceSquared(target.getLocation().add(0.5, 0, 0.5)) <= 2.25) {
+            Location stand = target.getRelative(0, 1, 0).getLocation().add(0.5, 0, 0.5);
+            if (villager.getLocation().distanceSquared(stand) <= 2.25) {
                 // Re-check immediately before changing the block; no inventory, trade, or crop logic is touched.
                 if (plugin.isValidHoeTarget(target) && plugin.composterJobSite(villager) != null) {
                     villager.swingMainHand();
@@ -243,7 +268,8 @@ public final class SmartFarmerPlugin extends JavaPlugin {
                     || villager.isSleeping() || villager.hasActiveItem() || villager.getTrader() != null || !isWorkTime() || !plugin.isValidHoeTarget(target)) return false;
             if (runningTicks > 160) return false; // Give up cleanly if blocked or unreachable.
             if (!pathStarted) return false;
-            return villager.getPathfinder().hasPath() || villager.getLocation().distanceSquared(target.getLocation()) <= 2.25;
+            Location stand = target.getRelative(0, 1, 0).getLocation().add(0.5, 0, 0.5);
+            return villager.getPathfinder().hasPath() || villager.getLocation().distanceSquared(stand) <= 2.25;
         }
 
         private boolean isWorkTime() {
@@ -256,8 +282,12 @@ public final class SmartFarmerPlugin extends JavaPlugin {
             if (pathStarted) villager.getPathfinder().stopPathfinding();
             target = null;
             pathStarted = false;
+            // Avoid rescanning thousands of blocks every tick when no target is reachable.
+            nextSearchTick = villager.getWorld().getFullTime() + 20L;
         }
         @Override public @NotNull GoalKey<Villager> getKey() { return KEY; }
-        @Override public @NotNull EnumSet<GoalType> getTypes() { return EnumSet.of(GoalType.MOVE, GoalType.LOOK); }
+        // Only claim MOVE. Looking at the soil does not need exclusive ownership
+        // of the LOOK control, so vanilla look/interaction goals remain free to run.
+        @Override public @NotNull EnumSet<GoalType> getTypes() { return EnumSet.of(GoalType.MOVE); }
     }
 }
